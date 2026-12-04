@@ -9,14 +9,25 @@ import base64
 
 from src.common.framing import escrever_quadro, ler_quadro
 from src.common.protocol import codificar_mensagem, decodificar_mensagem, validar_id_cliente
+from src.common.tls import criar_contexto_cliente, TEMPO_HANDSHAKE_TLS, TEMPO_ENCERRAMENTO_TLS
 
 ENDERECO_PADRAO = "127.0.0.1"
 PORTA_PADRAO = 8000
 
 
-async def conectar(endereco=ENDERECO_PADRAO, porta=PORTA_PADRAO):
-    """Retorna (leitor, escritor) da conexao TCP com o servidor."""
-    return await asyncio.open_connection(endereco, porta)
+async def conectar(endereco=ENDERECO_PADRAO, porta=PORTA_PADRAO, *, hostname_tls=None, ca_tls=None):
+    hostname = endereco if hostname_tls is None else hostname_tls
+    if not isinstance(hostname, str) or not hostname.strip():
+        raise ValueError("hostname TLS deve ser informado")
+    contexto = criar_contexto_cliente(ca_tls)
+    async with asyncio.timeout(TEMPO_HANDSHAKE_TLS):
+        leitor, escritor = await asyncio.open_connection(
+            endereco, porta, ssl=contexto, server_hostname=hostname,
+            ssl_handshake_timeout=TEMPO_HANDSHAKE_TLS, ssl_shutdown_timeout=TEMPO_ENCERRAMENTO_TLS,
+        )
+    tls = escritor.get_extra_info("ssl_object")
+    print(f"Conexão segura: {tls.version()} cipher={tls.cipher()[0]}")
+    return leitor, escritor
 
 
 async def registrar(escritor, id_cliente, chave_publica):

@@ -35,7 +35,8 @@ async def avisar(participantes, mensagem):
 
 async def atender_cliente(leitor, escritor, sessoes, identidade, salt):
     endereco = escritor.get_extra_info("peername")
-    print(f"Cliente conectado: {endereco}")
+    tls = escritor.get_extra_info("ssl_object")
+    print(f"Cliente conectado: {endereco} {tls.version()} cipher={tls.cipher()[0]}")
     sessao = None
     try:
         async with asyncio.timeout(TEMPO_HANDSHAKE):
@@ -57,6 +58,7 @@ async def atender_cliente(leitor, escritor, sessoes, identidade, salt):
         async with sessoes.trava:
             participantes = sessoes.listar_clientes()
             sessao = sessoes.registrar_cliente(id_cliente, registro["client_public_key"], escritor, canal)
+            print(f"Sessão autenticada: {id_cliente}")
             await enviar(sessao, {
                 "type": "CLIENT_LIST",
                 "clients": [{"client_id": participante.id_cliente, "client_public_key": participante.chave_publica} for participante in participantes],

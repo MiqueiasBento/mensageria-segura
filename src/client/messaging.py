@@ -66,7 +66,8 @@ class Cliente:
 
     # ------------------------------------------------------------------ conexao
 
-    async def conectar(self, endereco=connection.ENDERECO_PADRAO, porta=connection.PORTA_PADRAO):
+    async def conectar(self, endereco=connection.ENDERECO_PADRAO, porta=connection.PORTA_PADRAO,
+                       *, hostname_tls=None, ca_tls=None):
         """Renova as chaves e exige handshake antes de aceitar o diretório."""
         if self._escutando or (self._escritor is not None and not self._escritor.is_closing()):
             raise ErroCliente("a conexão anterior ainda está ativa")
@@ -77,7 +78,9 @@ class Cliente:
             self.eventos.get_nowait()
         try:
             async with asyncio.timeout(10):
-                self._leitor, self._escritor = await connection.conectar(endereco, porta)
+                self._leitor, self._escritor = await connection.conectar(
+                    endereco, porta, hostname_tls=hostname_tls, ca_tls=ca_tls
+                )
                 await connection.registrar(self._escritor, self.id_cliente, self.chave_publica)
                 self._salt = await self._handshake()
                 mensagem = await connection.receber_mensagem(self._leitor, self._canal)

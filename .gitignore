@@ -9,3 +9,8 @@ original_archives
 # Identidade local: a chave privada nunca deve ser versionada.
 secrets/
 certs/server.crt
+certs/tls/
+*.key
+*.pem
+.env
+.env.*

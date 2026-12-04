@@ -78,10 +78,10 @@ async def executar_comando(cliente, linha):
     return True
 
 
-async def principal(endereco, porta, certificado=None):
+async def principal(endereco, porta, certificado=None, hostname_tls=None, ca_tls=None):
     cliente = Cliente(certificado_confiavel=certificado)
     try:
-        await cliente.conectar(endereco, porta)
+        await cliente.conectar(endereco, porta, hostname_tls=hostname_tls, ca_tls=ca_tls)
     except (ConnectionError, OSError, ValueError, ErroCliente) as erro:
         print(f"Falha ao conectar em {endereco}:{porta}: {erro}")
         return 1
@@ -115,9 +115,12 @@ def executar():
     argumentos.add_argument("--host", default=ENDERECO_PADRAO)
     argumentos.add_argument("--port", type=int, default=PORTA_PADRAO)
     argumentos.add_argument("--certificado", help="caminho do certificado confiável provisionado")
+    argumentos.add_argument("--tls-hostname", help="nome esperado no certificado TLS; padrão: --host")
+    argumentos.add_argument("--tls-ca", help="CA TLS adicional para desenvolvimento; mantém validação de hostname")
     opcoes = argumentos.parse_args()
     try:
-        return asyncio.run(principal(opcoes.host, opcoes.port, opcoes.certificado))
+        return asyncio.run(principal(opcoes.host, opcoes.port, opcoes.certificado,
+                                     opcoes.tls_hostname, opcoes.tls_ca))
     except KeyboardInterrupt:
         return 0
 
