@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import pytest
 
+from src.client.connection import conectar
 from src.common.framing import ErroQuadro, ler_quadro, escrever_quadro
 from src.common.protocol import decodificar_mensagem, codificar_mensagem
 from src.server.main import iniciar_servidor
@@ -24,8 +25,8 @@ async def testar_registro_encaminhamento_e_desconexao(registrar_cliente_autentic
     servidor = await iniciar_servidor(porta=0, sessoes=sessoes)
     porta = servidor.sockets[0].getsockname()[1]
     id_a, id_b = str(uuid4()), str(uuid4())
-    leitor_a, escritor_a = await asyncio.open_connection("127.0.0.1", porta)
-    leitor_b, escritor_b = await asyncio.open_connection("127.0.0.1", porta)
+    leitor_a, escritor_a = await conectar("127.0.0.1", porta)
+    leitor_b, escritor_b = await conectar("127.0.0.1", porta)
     try:
         assert len(servidor.sockets) == 1
         canal_a, chave_a = await registrar_cliente_autenticado(leitor_a, escritor_a, id_a)
@@ -51,7 +52,7 @@ async def testar_registro_encaminhamento_e_desconexao(registrar_cliente_autentic
 @pytest.mark.asyncio
 async def testar_desconexao_por_quadro_invalido():
     servidor = await iniciar_servidor(porta=0)
-    leitor, escritor = await asyncio.open_connection("127.0.0.1", servidor.sockets[0].getsockname()[1])
+    leitor, escritor = await conectar("127.0.0.1", servidor.sockets[0].getsockname()[1])
     try:
         escritor.write((65537).to_bytes(4, "big"))
         await escritor.drain()
