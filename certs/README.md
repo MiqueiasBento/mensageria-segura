@@ -1,4 +1,8 @@
-# Identidade e certificado do servidor
+# Provisionamento dos certificados
+
+## Identidade RSA do TP3
+
+Há dois mecanismos independentes. `--certificado` e `--chave` configuram a identidade RSA pinada do handshake da aplicação. `--tls-certificado` e `--tls-chave` configuram o transporte TLS 1.3. **Não substitua o certificado RSA pelo certificado TLS.**
 
 Execute da raiz do projeto:
 
@@ -10,7 +14,7 @@ O gerador cria uma chave RSA de 3072 bits em `secrets/server.key` e um certifica
 
 A chave privada é PKCS#8 PEM sem senha, protegida por permissão `0600` em sistemas POSIX. Não a envie aos clientes e não a versione. O certificado contém somente informação pública. Os caminhos padrão são locais e estão no `.gitignore`.
 
-## Provisionamento
+### Provisionamento RSA
 
 1. Gere a identidade na máquina do servidor.
 2. Copie somente `server.crt` para cada cliente por um meio confiável.
@@ -19,7 +23,7 @@ A chave privada é PKCS#8 PEM sem senha, protegida por permissão `0600` em sist
 
 Cada cliente compara o certificado recebido com sua cópia local, em DER, e verifica a vigência e o perfil de assinatura. O servidor também confere se a chave privada corresponde ao certificado. Nenhum lado gera confiança automaticamente durante uma conexão.
 
-## Renovação
+### Renovação RSA
 
 O gerador não substitui arquivos existentes. Para renovar, gere outro par em caminhos novos:
 
@@ -29,4 +33,91 @@ O gerador não substitui arquivos existentes. Para renovar, gere outro par em ca
 
 Pare o servidor, provisione o novo certificado nos clientes e inicie com `--chave secrets/servidor-novo.key --certificado certs/servidor-novo.crt`. Inicie os clientes com a cópia correspondente em `--certificado`. Retire os arquivos antigos somente depois de concluir a troca. Um cliente com o certificado anterior deve rejeitar o novo servidor.
 
-O projeto não inclui um serviço de revogação nem uma autoridade certificadora. A confiança é a cópia exata previamente provisionada para esta aplicação acadêmica.
+A identidade RSA da aplicação não utiliza uma AC nem serviço de revogação. Sua confiança é a cópia exata previamente provisionada, mesmo quando o transporte usa uma cadeia pública.
+
+## Desenvolvimento local
+
+O ambiente local usa uma CA de teste explícita; ele não comprova o requisito final de certificado Let's Encrypt. Os comandos abaixo requerem OpenSSL 3 e shell Linux/macOS. Execute na raiz, em destinos ainda não utilizados; para renovar, use novos caminhos. O gerador RSA anterior é independente e deve ser executado uma vez.
+
+```sh
+umask 077
+mkdir -p secrets/tls certs/tls
+openssl req -x509 -newkey rsa:2048 -noenc -sha256 -days 7 \
+  -keyout secrets/tls/ca.key -out certs/tls/ca.pem \
+  -subj '/CN=Mensageria CA local' \
+  -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign'
+openssl req -new -newkey rsa:2048 -noenc \
+  -keyout secrets/tls/privkey.pem -out certs/tls/server.csr -subj '/CN=localhost'
+cat > certs/tls/server.ext <<'EOF'
+basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature,keyEncipherment
+extendedKeyUsage=serverAuth
+subjectAltName=DNS:localhost,IP:127.0.0.1
+EOF
+openssl x509 -req -in certs/tls/server.csr -CA certs/tls/ca.pem \
+  -CAkey secrets/tls/ca.key -CAcreateserial -days 7 -sha256 \
+  -extfile certs/tls/server.ext -out certs/tls/fullchain.pem
+```
+
+Essa CA assina diretamente o certificado local; portanto, não há intermediária a incluir no `fullchain.pem` local. Não instale essa CA globalmente no sistema. Forneça-a explicitamente ao cliente, mantendo validação de cadeia, vigência e hostname:
+
+```sh
+# Servidor:
+.venv/bin/python -m src.server.main --host 127.0.0.1 --port 8000 \
+  --certificado certs/server.crt --chave secrets/server.key \
+  --tls-certificado certs/tls/fullchain.pem --tls-chave secrets/tls/privkey.pem
+# Alice e Bob: execute uma vez em cada terminal.
+.venv/bin/python -m src.client.main --host 127.0.0.1 --port 8000 \
+  --tls-hostname localhost --tls-ca certs/tls/ca.pem --certificado certs/server.crt
+```
+
+Copie somente os certificados públicos necessários aos clientes, por meio confiável. Nunca distribua `ca.key`, `privkey.pem` ou `server.key`. Os arquivos TLS locais e chaves privadas são ignorados pelo Git. Em Windows, use as ferramentas equivalentes e restrinja as permissões das pastas de segredos.
+
+## Ambiente final com Let's Encrypt
+
+Estas ações dependem dos integrantes; nenhuma emissão pública foi realizada nesta etapa.
+
+1. Escolha um domínio sob seu controle e obtenha acesso à sua zona DNS. Sem domínio ou autorização sobre o DNS, mantenha o ambiente local e registre a validação pública como pendente.
+2. Instale o Certbot conforme as instruções oficiais da plataforma. DNS-01 permite emitir para um domínio por comprovação via registro TXT, sem expor o servidor de chat à Internet durante a emissão. Veja [os desafios Let's Encrypt](https://letsencrypt.org/docs/challenge-types/#dns-01-challenge).
+3. Para uma emissão manual, substitua o domínio abaixo pelo real e execute:
+
+   ```sh
+   sudo certbot certonly --manual --preferred-challenges dns -d chat.seudominio.com.br
+   ```
+
+4. Publique no DNS o registro TXT `_acme-challenge.chat.seudominio.com.br` com o valor fornecido pelo Certbot. Aguarde sua propagação e só então confirme a validação. O registro deve ser visível publicamente, mesmo quando o chat estiver em rede local.
+5. Configure o servidor com `fullchain.pem` (certificado seguido das intermediárias) e `privkey.pem` em `/etc/letsencrypt/live/chat.seudominio.com.br/`. Conceda ao usuário do processo apenas o acesso de leitura necessário aos arquivos e diretórios; não torne a chave privada pública nem execute o chat como root para contornar permissões.
+
+```sh
+.venv/bin/python -m src.server.main --host 0.0.0.0 --port 8000 \
+  --certificado certs/server.crt --chave secrets/server.key \
+  --tls-certificado /etc/letsencrypt/live/chat.seudominio.com.br/fullchain.pem \
+  --tls-chave /etc/letsencrypt/live/chat.seudominio.com.br/privkey.pem
+.venv/bin/python -m src.client.main --host chat.seudominio.com.br --port 8000 \
+  --certificado certs/server.crt
+# Se o destino estiver em um IP/rede local diferente do DNS público:
+.venv/bin/python -m src.client.main --host 192.168.1.10 --port 8000 \
+  --tls-hostname chat.seudominio.com.br --certificado certs/server.crt
+```
+
+O cliente usa a confiança pública do sistema; omita `--tls-ca` no ambiente final. Configure resolução DNS, rota e firewall para a porta do chat conforme a rede da demonstração. DNS-01 resolve a emissão, mas não garante conectividade entre os clientes e o servidor.
+
+A renovação com `--manual` exige repetir a intervenção no DNS; para automatizar, utilize um plugin DNS do provedor ou hooks de autenticação apropriados. Mantenha credenciais da API DNS fora do repositório. Após renovar, reinicie o servidor para carregar a nova cadeia. Consulte o [guia oficial do Certbot](https://eff-certbot.readthedocs.io/en/stable/using.html#manual).
+
+## Validação e demonstração
+
+O código fixa as versões mínima e máxima em TLS 1.3, com handshake de até 10 segundos e encerramento TLS de até 5 segundos. Configurações inválidas interrompem a inicialização; falhas de certificado, hostname ou handshake não provocam fallback para TCP puro. A chave TLS deve estar sem senha, protegida pelas permissões do sistema, como `privkey.pem` do Certbot; arquivos cifrados são recusados sem solicitar senha interativamente.
+
+Os contextos utilizam os padrões de cipher suites TLS 1.3 do Python/OpenSSL. A API `SSLContext.set_ciphers()` do Python 3.11 não restringe essas suites; por isso, não se tenta fixar `TLS_AES_128_GCM_SHA256` com uma configuração de TLS 1.2. A suite efetiva aparece em `cipher=...`, junto de `TLSv1.3`. Veja a [documentação oficial do Python](https://docs.python.org/3.11/library/ssl.html#tls-1-3).
+
+Inicie servidor e dois clientes, confira esses logs e os UUIDs autenticados, liste `/peers` e envie `/msg <id> olá` nos dois sentidos. Para o transporte público, também é possível conferir:
+
+```sh
+openssl s_client -connect chat.seudominio.com.br:8000 \
+  -servername chat.seudominio.com.br -verify_hostname chat.seudominio.com.br \
+  -verify_return_error -tls1_3
+```
+
+Esse comando verifica somente o transporte; sem o `REGISTER`, o servidor encerra a conexão após o prazo do handshake da aplicação. Os testes completos e independentes de serviços externos são executados com `.venv/bin/python -m pytest -q`.
+
+TLS não autentica as pessoas nesta etapa. O servidor continua conhecendo os metadados administrativos; somente o conteúdo das mensagens possui proteção E2E. Tamanhos e horários dos pacotes continuam observáveis. Não há recarga automática dos certificados nem garantia de revogação online por OCSP/CRL configurada pela aplicação.

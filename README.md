@@ -4,11 +4,11 @@
 - Antônio Rewelli de Oliveira dos Santos
 - Miqueias Bento da Silva
 
-Servidor TCP com identidade RSA-PSS e clientes de terminal com X25519, HKDF-SHA256, AES-128-GCM e proteção contra replay. O servidor distribui chaves públicas por um canal autenticado e encaminha o conteúdo cifrado sem possuir as chaves E2E dos pares.
+Servidor com transporte obrigatório TLS 1.3, identidade RSA-PSS e clientes de terminal com X25519, HKDF-SHA256, AES-128-GCM e proteção contra replay. O servidor distribui chaves públicas por um canal autenticado e encaminha o conteúdo cifrado sem possuir as chaves E2E dos pares. OAuth/OIDC fica para a próxima etapa do TP4.
 
 ## Preparar e executar
 
-Requisito: Python 3.11 ou superior. A validação desta entrega usou Python 3.12.3.
+Requisitos: Python 3.11+ e OpenSSL com TLS 1.3. Validação: Python 3.12.3 e OpenSSL 3.0.13.
 
 Na raiz do repositório, em Linux/macOS:
 
@@ -20,17 +20,27 @@ python3 -m venv .venv
 
 O último comando é executado **uma vez**: cria `secrets/server.key` e `certs/server.crt`. Ele recusa sobrescrever arquivos existentes. A chave privada fica somente no servidor, com permissão `0600`; esses dois arquivos locais são ignorados pelo Git. No mesmo computador, os clientes já usam o certificado gerado. Em computadores diferentes, copie **somente o certificado** do servidor para os clientes por um meio confiável antes de conectar. Consulte [certs/README.md](certs/README.md).
 
-Abra três terminais na raiz do projeto:
+Provisione também o **certificado TLS**, separado da identidade RSA acima. Para desenvolvimento local, siga os comandos de criação de CA e certificado em [certs/README.md](certs/README.md#desenvolvimento-local). Depois abra três terminais na raiz:
 
 ```sh
-.venv/bin/python -m src.server.main    # terminal 1
-.venv/bin/python -m src.client.main    # terminal 2: Alice
-.venv/bin/python -m src.client.main    # terminal 3: Bob
+.venv/bin/python -m src.server.main --tls-certificado certs/tls/fullchain.pem --tls-chave secrets/tls/privkey.pem
+# Terminais 2 (Alice) e 3 (Bob), um processo por terminal:
+.venv/bin/python -m src.client.main --host 127.0.0.1 --tls-hostname localhost --tls-ca certs/tls/ca.pem
 ```
 
 No Windows/PowerShell, crie o ambiente com `py -m venv .venv` e substitua `.venv/bin/python` por `.venv\Scripts\python.exe` nos comandos. A permissão POSIX `0600` se aplica a Linux/macOS; proteja a pasta `secrets` com as permissões do Windows.
 
-O endereço padrão é `127.0.0.1:8000`. Ambos os programas aceitam `--host` e `--port`. O cliente aceita `--certificado CAMINHO`; o servidor aceita `--chave CAMINHO` e `--certificado CAMINHO`. Se o certificado ou a chave estiverem ausentes, inválidos ou incompatíveis, corrija o provisionamento antes de iniciar. O cliente não aceita automaticamente um certificado recebido na rede.
+O endereço padrão é `127.0.0.1:8000`. Ambos aceitam `--host` e `--port`. `--certificado` e `--chave` continuam se referindo à identidade **RSA do TP3**. `--tls-certificado` e `--tls-chave` configuram a cadeia e a chave do **transporte TLS**, com padrões `certs/tls/fullchain.pem` e `secrets/tls/privkey.pem`. O cliente usa as CAs do sistema por padrão; `--tls-ca` acrescenta uma CA local explicitamente confiável e `--tls-hostname` permite validar um nome diferente do endereço de conexão. Não existe modo sem TLS ou opção para ignorar validações.
+
+No ambiente final, use uma cadeia Let's Encrypt e omita `--tls-ca`:
+
+```sh
+# Substitua chat.seudominio.com.br pelo domínio sob seu controle.
+.venv/bin/python -m src.server.main --host 0.0.0.0 --tls-certificado /etc/letsencrypt/live/chat.seudominio.com.br/fullchain.pem --tls-chave /etc/letsencrypt/live/chat.seudominio.com.br/privkey.pem
+.venv/bin/python -m src.client.main --host chat.seudominio.com.br --certificado certs/server.crt
+```
+
+Consulte [o provisionamento TLS e DNS-01](certs/README.md#ambiente-final-com-lets-encrypt) para domínio, permissões e renovação. A configuração com certificado público ainda depende dessas etapas externas.
 
 ## Usar o chat
 
@@ -48,19 +58,20 @@ Em Alice, use `/peers` e copie o ID de Bob. Envie `/msg <id-de-Bob> olá, Bob`. 
 
 ```sh
 .venv/bin/python -m pytest -q
+.venv/bin/python -m pytest -v tests/test_tls.py
 .venv/bin/python -m pytest -v tests/test_handshake.py tests/test_server_handshake.py
 .venv/bin/python -m pytest -v tests/test_tampering.py tests/test_replay.py tests/test_integration.py
 ```
 
-Resultado em 03/11/2026: **149 testes aprovados**. Os testes geram identidade temporária própria e não exigem os arquivos locais de produção. O ambiente deve permitir sockets TCP locais. Também foi validada a demonstração com três processos de terminal.
+Base inicial em 03/12/2026: **149 testes aprovados**. Após a integração TLS: **167 testes aprovados**, incluindo os 149 anteriores e 18 casos novos. Os testes geram identidade RSA, CA, cadeia intermediária e certificados em diretórios temporários; não dependem de domínio, Internet ou arquivos de produção. O ambiente deve permitir sockets TCP locais.
+
+Na conexão, os logs mostram `TLSv1.3`, `cipher=...` e, após o handshake da aplicação, `Sessão autenticada: <UUID>` no servidor e `Conectado como <UUID>` no cliente. A cipher suite é negociada pelos padrões TLS 1.3 do Python/OpenSSL; não é fixada em AES-128-GCM. O AES-128-GCM E2E permanece inalterado.
 
 ## Documentação e decisões
 
-- [Relatório de progresso do Dev A](docs/relatorio-progresso-dev-a.md): implementação, decisões assumidas e evidências.
-- [Protocolo](docs/protocol.md): bytes assinados, mensagens, chaves e contadores.
-- [Arquitetura](docs/architecture.md): componentes e responsabilidades.
-- [Plano de testes](docs/test-plan.md): critérios de aceitação e roteiro de demonstração.
-- [Relatório histórico do Dev B](docs/relatorio-dev-b.md): entrega anterior à integração do handshake.
-- [Diagramas da apresentação](docs/diagramas-apresentacao.md): arquitetura, handshake, relay, quadros e chaves em um só arquivo.
+- [Relatório geral da implementação](docs/relatorio-geral-implementacao.md): arquitetura, protocolo, mecanismos criptográficos, validação e limitações atuais.
+- [Orientações do TP3](docs/Orientações%20Trabalho%20Prático%203.md): requisitos da mensageria E2E.
+- [Orientações do TP4](docs/Orientações%20Trabalho%20Prático%204.md): TLS implementado nesta etapa; Google OAuth 2.0/OIDC pendente.
+- [Provisionamento dos certificados](certs/README.md): identidade RSA pinada, CA local e TLS com Let's Encrypt.
 
-O servidor é a autoridade confiável para o diretório de chaves. O certificado pinado protege contra servidores impostores. Um servidor comprometido que controla a chave RSA pode falsificar o diretório; resistir a esse cenário exigiria autenticação independente das chaves dos usuários. UUIDs identificam sessões, não comprovam a identidade de pessoas. O canal administrativo autentica metadados, mas não os cifra. Somente as mensagens entre clientes têm confidencialidade E2E.
+O servidor é a autoridade confiável para o diretório de chaves. O certificado RSA pinado autentica o handshake da aplicação e o certificado TLS valida o transporte. Um servidor comprometido pode falsificar o diretório; resistir a esse cenário exigiria autenticação independente das chaves dos usuários. UUIDs identificam sessões, não comprovam a identidade de pessoas. TLS cifra os metadados em cada conexão cliente–servidor, mas o servidor ainda os conhece; tamanhos e horários do tráfego continuam observáveis na rede. Somente as mensagens entre clientes têm confidencialidade E2E.
