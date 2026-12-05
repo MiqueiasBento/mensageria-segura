@@ -66,12 +66,12 @@ async def testar_handshake_adulterado_na_rede_fecha_cliente(monkeypatch, campo):
 
 
 @pytest.mark.asyncio
-async def testar_registro_nao_aparece_antes_da_prova_de_posse():
+async def testar_registro_nao_aparece_antes_da_prova_de_posse(autenticar_conexao):
     async with servidor_teste() as (porta, sessoes):
         leitor, escritor = await connection.conectar(porta=porta)
         _, publica = gerar_par_efemero()
         try:
-            await connection.registrar(escritor, str(uuid4()), publica)
+            await connection.registrar(escritor, await autenticar_conexao(leitor, escritor), publica)
             assert (await connection.receber_mensagem(leitor))["type"] == "HANDSHAKE"
             assert sessoes.listar_clientes() == []
             await escrever_quadro(escritor, codificar_mensagem({"type": "READY"}))
@@ -124,7 +124,7 @@ async def testar_replay_de_comando_do_cliente_fecha_apenas_sua_conexao(registrar
     async with servidor_teste() as (porta, sessoes):
         leitor, escritor = await connection.conectar(porta=porta)
         try:
-            canal, _ = await registrar_cliente_autenticado(leitor, escritor, str(uuid4()))
+            canal, _, _ = await registrar_cliente_autenticado(leitor, escritor, str(uuid4()))
             await connection.receber_mensagem(leitor, canal)  # CLIENT_LIST
             dados = codificar_mensagem(canal.empacotar({"type": "RELAY", "recipient_id": str(uuid4()), "payload": "YQ=="}))
             await escrever_quadro(escritor, dados)
@@ -189,11 +189,12 @@ async def testar_salt_comum_na_execucao_e_novo_apos_reinicio():
 
 
 @pytest.mark.asyncio
-async def testar_id_duplicado_preserva_sessao_original():
+async def testar_id_duplicado_preserva_sessao_original(monkeypatch):
     async with servidor_teste() as (porta, sessoes):
         original = Cliente()
         await original.conectar(porta=porta)
         try:
+            monkeypatch.setattr(conexao_servidor, "uuid4", lambda: original.id_cliente)
             duplicado = Cliente(original.id_cliente)
             with pytest.raises(ErroCliente, match="CLIENT_LIST"):
                 await duplicado.conectar(porta=porta)
@@ -204,11 +205,12 @@ async def testar_id_duplicado_preserva_sessao_original():
 
 
 @pytest.mark.asyncio
-async def testar_handshake_abandonado_expira(monkeypatch):
+async def testar_handshake_abandonado_expira(monkeypatch, autenticar_conexao):
     monkeypatch.setattr(conexao_servidor, "TEMPO_HANDSHAKE", 0.05)
     async with servidor_teste() as (porta, sessoes):
         leitor, escritor = await connection.conectar(porta=porta)
         try:
+            await autenticar_conexao(leitor, escritor)
             assert await asyncio.wait_for(leitor.read(), 2) == b""
             assert sessoes.listar_clientes() == []
         finally:

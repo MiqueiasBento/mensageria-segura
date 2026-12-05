@@ -150,13 +150,14 @@ async def testar_reconexao_gera_chaves_novas():
         assert await proximo_evento(bob) == ("saiu", alice.id_cliente, None)
         assert alice.id_cliente not in bob.peers and alice.peers == {}
 
-        # Mesmo client_id, nova execucao: par efemero, chaves e contadores novos.
+        # Nova sessão atribuída pelo servidor, com chaves e contadores novos.
         alice2 = Cliente(alice.id_cliente)
         await alice2.conectar(porta=porta)
         tarefa = asyncio.create_task(alice2.escutar())
         try:
-            assert await proximo_evento(bob) == ("entrou", alice.id_cliente, None)
-            estado_novo = bob.peers[alice.id_cliente]
+            assert alice2.id_cliente != alice.id_cliente
+            assert await proximo_evento(bob) == ("entrou", alice2.id_cliente, None)
+            estado_novo = bob.peers[alice2.id_cliente]
             assert alice2.chave_publica != alice.chave_publica
             assert estado_novo.chave_publica != estado_antigo.chave_publica
             assert estado_novo.chave_recebimento != estado_antigo.chave_recebimento
@@ -164,8 +165,8 @@ async def testar_reconexao_gera_chaves_novas():
             assert (estado_novo.seq_envio, estado_novo.seq_recebimento) == (0, -1)
 
             await alice2.enviar_texto(bob.id_cliente, "depois")
-            assert await proximo_evento(bob) == ("mensagem", alice.id_cliente, "depois")
-            await bob.enviar_texto(alice.id_cliente, "bem-vinda de volta")
+            assert await proximo_evento(bob) == ("mensagem", alice2.id_cliente, "depois")
+            await bob.enviar_texto(alice2.id_cliente, "bem-vinda de volta")
             assert await proximo_evento(alice2) == ("mensagem", bob.id_cliente, "bem-vinda de volta")
         finally:
             await alice2.fechar()

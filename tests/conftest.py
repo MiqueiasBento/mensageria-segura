@@ -109,12 +109,64 @@ def provisionar_identidade_de_teste(monkeypatch, identidade_teste):
 
 
 @pytest.fixture
-def registrar_cliente_autenticado(identidade_teste):
-    async def registrar(leitor, escritor, id_cliente):
+def registrar_cliente_autenticado(identidade_teste, autenticar_conexao):
+    async def registrar(leitor, escritor, id_cliente=None):
+        id_cliente = await autenticar_conexao(leitor, escritor)
         privada, publica = gerar_par_efemero()
         await connection.registrar(escritor, id_cliente, publica)
         resposta = await connection.receber_mensagem(leitor)
         _, canal = validar_handshake(resposta, identidade_teste.certificado, privada, publica, id_cliente)
         await escrever_quadro(escritor, codificar_mensagem(canal.empacotar({"type": "READY"})))
-        return canal, publica
+        return canal, publica, id_cliente
     return registrar
+
+
+@pytest.fixture(scope='session')
+def chave_oidc():
+    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+@pytest.fixture
+def token_oidc(chave_oidc):
+    import jwt
+    import time
+    def emitir(nonce_esperado, **mudancas):
+        claims = {'iss': 'https://accounts.google.com', 'aud': 'teste.apps.googleusercontent.com',
+                  'sub': 'usuario-teste', 'email': 'teste@example.com', 'email_verified': True,
+                  'iat': int(time.time()), 'exp': int(time.time()) + 300, 'nonce': nonce_esperado}
+        claims.update(mudancas)
+        return jwt.encode(claims, chave_oidc, algorithm='RS256', headers={'kid': 'teste'})
+    return emitir
+
+
+@pytest.fixture(autouse=True)
+def provisionar_oidc(monkeypatch, chave_oidc, token_oidc):
+    import json
+    import jwt
+    import src.server.token_validator as validador
+    import src.client.messaging as cliente
+    monkeypatch.setenv('GOOGLE_CLIENT_ID', 'teste.apps.googleusercontent.com')
+    class Resposta:
+        headers = {'Cache-Control': 'public, max-age=3600'}
+        def raise_for_status(self):
+            pass
+        def json(self):
+            chave = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(chave_oidc.public_key()))
+            return {'keys': [{**chave, 'kid': 'teste', 'alg': 'RS256'}]}
+    monkeypatch.setattr(validador.requests, 'get', lambda *a, **kw: Resposta())
+    monkeypatch.setattr(cliente, 'carregar_fluxo', lambda caminho: None)
+    async def login(caminho, nonce, tempo):
+        return token_oidc(nonce)
+    monkeypatch.setattr(cliente, 'autenticar', login)
+
+
+@pytest.fixture
+def autenticar_conexao(token_oidc):
+    async def autenticar(leitor, escritor):
+        desafio = await connection.receber_mensagem(leitor)
+        assert desafio['type'] == 'AUTH_CHALLENGE'
+        await escrever_quadro(escritor, codificar_mensagem({'type': 'GOOGLE_AUTH', 'id_token': token_oidc(desafio['nonce'])}))
+        resposta = await connection.receber_mensagem(leitor)
+        assert resposta['type'] == 'AUTH_OK'
+        return resposta['client_id']
+    return autenticar

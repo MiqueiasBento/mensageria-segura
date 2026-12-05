@@ -21,10 +21,10 @@ async def testar_cliente_registra_recebe_lista_entrada_e_saida(registrar_cliente
     leitor_a, escritor_a = await conectar(porta=porta)
     leitor_b, escritor_b = await conectar(porta=porta)
     try:
-        canal_a, chave_a = await registrar_cliente_autenticado(leitor_a, escritor_a, id_a)
+        canal_a, chave_a, id_a = await registrar_cliente_autenticado(leitor_a, escritor_a, id_a)
         assert await receber(leitor_a, canal_a) == {"type": "CLIENT_LIST", "clients": []}
 
-        canal_b, chave_b = await registrar_cliente_autenticado(leitor_b, escritor_b, id_b)
+        canal_b, chave_b, id_b = await registrar_cliente_autenticado(leitor_b, escritor_b, id_b)
         lista = await receber(leitor_b, canal_b)
         assert lista["type"] == "CLIENT_LIST"
         assert lista["clients"] == [{"client_id": id_a, "client_public_key": base64.b64encode(chave_a).decode()}]
