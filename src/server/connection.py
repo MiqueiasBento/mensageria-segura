@@ -1,6 +1,8 @@
 """Handshake, diretório autenticado e ciclo da conexão TCP."""
 
 import asyncio
+import secrets
+from uuid import uuid4
 
 from src.common.framing import ErroQuadro, ler_quadro, escrever_quadro
 from src.common.protocol import (
@@ -33,12 +35,29 @@ async def avisar(participantes, mensagem):
             continue
 
 
-async def atender_cliente(leitor, escritor, sessoes, identidade, salt):
+async def atender_cliente(leitor, escritor, sessoes, identidade, salt, validador, tempo_auth):
     endereco = escritor.get_extra_info("peername")
     tls = escritor.get_extra_info("ssl_object")
     print(f"Cliente conectado: {endereco} {tls.version()} cipher={tls.cipher()[0]}")
     sessao = None
+    admitida = sessoes.conexoes < sessoes.limite
+    if admitida:
+        sessoes.conexoes += 1
     try:
+        if not admitida:
+            raise ErroProtocolo("limite de conexões atingido")
+        async with asyncio.timeout(tempo_auth):
+            nonce = secrets.token_urlsafe(32)
+            await escrever_quadro(escritor, codificar_mensagem({"type": "AUTH_CHALLENGE", "nonce": nonce}))
+            dados = await ler_quadro(leitor)
+            mensagem = decodificar_mensagem(dados) if dados else {}
+            if set(mensagem) != {"type", "id_token"} or mensagem["type"] != "GOOGLE_AUTH":
+                raise ErroProtocolo("autenticação Google obrigatória")
+            usuario = await asyncio.to_thread(validador.validar, mensagem['id_token'], nonce)
+            del mensagem, nonce
+            id_atribuido = str(uuid4())
+            await escrever_quadro(escritor, codificar_mensagem({"type": "AUTH_OK", "client_id": id_atribuido,
+                                                               "identity": usuario}))
         async with asyncio.timeout(TEMPO_HANDSHAKE):
             dados = await ler_quadro(leitor)
             if dados is None:
@@ -47,6 +66,8 @@ async def atender_cliente(leitor, escritor, sessoes, identidade, salt):
             if registro["type"] != "REGISTER":
                 raise ErroProtocolo("primeira mensagem deve ser REGISTER")
             id_cliente = validar_id_cliente(registro.get("client_id"))
+            if id_cliente != id_atribuido:
+                raise ErroProtocolo("UUID diferente do atribuído na autenticação")
             publica = decodificar_chave_publica(registro.get("client_public_key"))
             resposta, canal = criar_handshake(identidade, publica, id_cliente, salt)
             await escrever_quadro(escritor, codificar_mensagem(resposta))
@@ -57,7 +78,7 @@ async def atender_cliente(leitor, escritor, sessoes, identidade, salt):
         # Nenhuma conexão aparece no diretório antes de provar posse da chave.
         async with sessoes.trava:
             participantes = sessoes.listar_clientes()
-            sessao = sessoes.registrar_cliente(id_cliente, registro["client_public_key"], escritor, canal)
+            sessao = sessoes.registrar_cliente(id_cliente, registro["client_public_key"], escritor, canal, usuario)
             print(f"Sessão autenticada: {id_cliente}")
             await enviar(sessao, {
                 "type": "CLIENT_LIST",
@@ -81,6 +102,8 @@ async def atender_cliente(leitor, escritor, sessoes, identidade, salt):
     except (ConnectionError, OSError, TimeoutError, asyncio.IncompleteReadError) as erro:
         print(f"Conexão encerrada de {endereco}: {type(erro).__name__}")
     finally:
+        if admitida:
+            sessoes.conexoes -= 1
         try:
             if sessao is not None:
                 async with sessoes.trava:

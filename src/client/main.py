@@ -10,6 +10,7 @@ Comandos:
 
 import argparse
 import asyncio
+import os
 import sys
 import threading
 
@@ -62,6 +63,7 @@ async def executar_comando(cliente, linha):
         for id_peer, estado in cliente.peers.items():
             print(f"  {curto(id_peer)}  {id_peer}  fp={impressao_digital(estado.chave_publica)}")
     elif comando == "/id":
+        print(f"  Identidade Google: {cliente.identidade}")
         print(f"  {cliente.id_cliente}  fp={impressao_digital(cliente.chave_publica)}")
     elif comando == "/msg":
         prefixo, _, texto = resto.strip().partition(" ")
@@ -78,14 +80,16 @@ async def executar_comando(cliente, linha):
     return True
 
 
-async def principal(endereco, porta, certificado=None, hostname_tls=None, ca_tls=None):
+async def principal(endereco, porta, certificado=None, hostname_tls=None, ca_tls=None, credenciais_oauth=None, tempo_auth=180):
     cliente = Cliente(certificado_confiavel=certificado)
     try:
-        await cliente.conectar(endereco, porta, hostname_tls=hostname_tls, ca_tls=ca_tls)
+        await cliente.conectar(endereco, porta, hostname_tls=hostname_tls, ca_tls=ca_tls,
+                               credenciais_oauth=credenciais_oauth, tempo_auth=tempo_auth)
     except (ConnectionError, OSError, ValueError, ErroCliente) as erro:
         print(f"Falha ao conectar em {endereco}:{porta}: {erro}")
         return 1
 
+    print(f"Usuário autenticado: {cliente.identidade['email']}")
     print(f"Conectado como {cliente.id_cliente} ({curto(cliente.id_cliente)})")
     print(f"{len(cliente.peers)} peer(s) online. Digite /ajuda para ver os comandos.")
 
@@ -117,10 +121,13 @@ def executar():
     argumentos.add_argument("--certificado", help="caminho do certificado confiável provisionado")
     argumentos.add_argument("--tls-hostname", help="nome esperado no certificado TLS; padrão: --host")
     argumentos.add_argument("--tls-ca", help="CA TLS adicional para desenvolvimento; mantém validação de hostname")
+    argumentos.add_argument('--oauth-credenciais', default=os.environ.get('GOOGLE_OAUTH_CREDENTIALS'))
+    argumentos.add_argument('--auth-timeout', type=int, default=180)
     opcoes = argumentos.parse_args()
     try:
         return asyncio.run(principal(opcoes.host, opcoes.port, opcoes.certificado,
-                                     opcoes.tls_hostname, opcoes.tls_ca))
+                                     opcoes.tls_hostname, opcoes.tls_ca,
+                                     opcoes.oauth_credenciais, opcoes.auth_timeout))
     except KeyboardInterrupt:
         return 0
 

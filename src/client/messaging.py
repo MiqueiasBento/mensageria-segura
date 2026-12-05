@@ -16,6 +16,7 @@ import uuid
 from dataclasses import dataclass
 
 from src.client import connection
+from src.client.google_auth import autenticar, carregar_fluxo
 from src.client.peers import ErroMensagem, ErroReplay, criar_estado_peer, preparar_envio, processar_recebimento
 from src.common.constants import TAMANHO_ID, TAMANHO_NONCE
 from src.common.framing import ErroQuadro
@@ -50,6 +51,7 @@ class Cliente:
         self.id_bytes = uuid.UUID(self.id_cliente).bytes
         # A conexão renova este par, inclusive ao reutilizar a instância.
         self._chave_privada, self.chave_publica = gerar_par_efemero()
+        self.identidade = None
         self._salt = None
         self._certificado_confiavel = certificado_confiavel
         self._canal = None
@@ -67,7 +69,7 @@ class Cliente:
     # ------------------------------------------------------------------ conexao
 
     async def conectar(self, endereco=connection.ENDERECO_PADRAO, porta=connection.PORTA_PADRAO,
-                       *, hostname_tls=None, ca_tls=None):
+                       *, hostname_tls=None, ca_tls=None, credenciais_oauth=None, tempo_auth=180):
         """Renova as chaves e exige handshake antes de aceitar o diretório."""
         if self._escutando or (self._escritor is not None and not self._escritor.is_closing()):
             raise ErroCliente("a conexão anterior ainda está ativa")
@@ -77,10 +79,27 @@ class Cliente:
         while not self.eventos.empty():
             self.eventos.get_nowait()
         try:
+            if not 10 <= tempo_auth <= 600:
+                raise ErroCliente('Prazo de autenticação deve estar entre 10 e 600 segundos')
+            carregar_fluxo(credenciais_oauth)
+            self._leitor, self._escritor = await connection.conectar(
+                endereco, porta, hostname_tls=hostname_tls, ca_tls=ca_tls
+            )
+            async with asyncio.timeout(tempo_auth):
+                desafio = await connection.receber_mensagem(self._leitor)
+                if not isinstance(desafio, dict) or desafio.get('type') != 'AUTH_CHALLENGE' or not isinstance(desafio.get('nonce'), str) or len(desafio['nonce']) < 32:
+                    raise ErroCliente('Desafio de autenticação inválido')
+                print('Aguardando autenticação Google no navegador.')
+                token = await autenticar(credenciais_oauth, desafio['nonce'], tempo_auth)
+                await escrever_quadro(self._escritor, codificar_mensagem({'type': 'GOOGLE_AUTH', 'id_token': token}))
+                del token
+                resposta = await connection.receber_mensagem(self._leitor)
+                if not isinstance(resposta, dict) or resposta.get('type') != 'AUTH_OK':
+                    raise ErroCliente('Autenticação Google recusada')
+                self.id_cliente = validar_id_cliente(resposta.get('client_id'))
+                self.id_bytes = uuid.UUID(self.id_cliente).bytes
+                self.identidade = resposta.get('identity')
             async with asyncio.timeout(10):
-                self._leitor, self._escritor = await connection.conectar(
-                    endereco, porta, hostname_tls=hostname_tls, ca_tls=ca_tls
-                )
                 await connection.registrar(self._escritor, self.id_cliente, self.chave_publica)
                 self._salt = await self._handshake()
                 mensagem = await connection.receber_mensagem(self._leitor, self._canal)
