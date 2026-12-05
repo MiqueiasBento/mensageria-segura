@@ -32,15 +32,19 @@ No Windows/PowerShell, crie o ambiente com `py -m venv .venv` e substitua `.venv
 
 O endereço padrão é `127.0.0.1:8000`. Ambos aceitam `--host` e `--port`. `--certificado` e `--chave` continuam se referindo à identidade **RSA do TP3**. `--tls-certificado` e `--tls-chave` configuram a cadeia e a chave do **transporte TLS**, com padrões `certs/tls/fullchain.pem` e `secrets/tls/privkey.pem`. O cliente usa as CAs do sistema por padrão; `--tls-ca` acrescenta uma CA local explicitamente confiável e `--tls-hostname` permite validar um nome diferente do endereço de conexão. Não existe modo sem TLS ou opção para ignorar validações.
 
-No ambiente final, use uma cadeia Let's Encrypt e omita `--tls-ca`:
+O certificado Let's Encrypt de **`mensageria.visi.business`** foi emitido e vence em **05/03/2027**. Após copiar a cadeia e a chave conforme [o guia de integração](certs/README.md#integração-do-certificado-emitido), use-o na rede local, omitindo `--tls-ca`:
 
 ```sh
-# Substitua chat.seudominio.com.br pelo domínio sob seu controle.
-.venv/bin/python -m src.server.main --host 0.0.0.0 --tls-certificado /etc/letsencrypt/live/chat.seudominio.com.br/fullchain.pem --tls-chave /etc/letsencrypt/live/chat.seudominio.com.br/privkey.pem
-.venv/bin/python -m src.client.main --host chat.seudominio.com.br --certificado certs/server.crt
+.venv/bin/python -m src.server.main --tls-certificado certs/tls/fullchain.pem --tls-chave secrets/tls/privkey.pem
+# Execute em dois terminais:
+.venv/bin/python -m src.client.main --host 127.0.0.1 --tls-hostname mensageria.visi.business
+# Deve ser rejeitado por incompatibilidade de hostname:
+.venv/bin/python -m src.client.main --host 127.0.0.1 --tls-hostname exemplo.com
 ```
 
-Consulte [o provisionamento TLS e DNS-01](certs/README.md#ambiente-final-com-lets-encrypt) para domínio, permissões e renovação. A configuração com certificado público ainda depende dessas etapas externas.
+O endereço de conexão continua sendo `127.0.0.1:8000`; a identidade TLS validada é o domínio do certificado. A emissão manual **não tem renovação automática**: renove antes do vencimento, copie novamente cadeia e chave para o projeto e reinicie o servidor. Consulte [o provisionamento TLS e DNS-01](certs/README.md#ambiente-final-com-lets-encrypt) para permissões e renovação.
+
+**Validação operacional repetida em 05/12/2026 após a troca do par TLS:** dois clientes com o certificado real e confiança padrão do sistema negociaram TLS 1.3, trocaram mensagens E2E nos dois sentidos e rejeitaram o hostname `exemplo.com`. O certificado atual tem impressão digital SHA256 iniciada por `B7:39:9A:A2`. O `openssl s_client` confirmou `Verify return code: 0 (ok)`. A validação utilizou loopback; acessibilidade externa não foi testada. Evidências no [relatório geral](docs/relatorio-geral-implementacao.md#integração-operacional-lets-encrypt--05122026).
 
 ## Usar o chat
 
@@ -64,6 +68,8 @@ Em Alice, use `/peers` e copie o ID de Bob. Envie `/msg <id-de-Bob> olá, Bob`. 
 ```
 
 Base inicial em 03/12/2026: **149 testes aprovados**. Após a integração TLS: **167 testes aprovados**, incluindo os 149 anteriores e 18 casos novos. Os testes geram identidade RSA, CA, cadeia intermediária e certificados em diretórios temporários; não dependem de domínio, Internet ou arquivos de produção. O ambiente deve permitir sockets TCP locais.
+
+A suíte completa foi repetida em 05/12/2026 após a rotação: **167 testes aprovados em 2,52 s**, sem alterações de código nesta etapa operacional.
 
 Na conexão, os logs mostram `TLSv1.3`, `cipher=...` e, após o handshake da aplicação, `Sessão autenticada: <UUID>` no servidor e `Conectado como <UUID>` no cliente. A cipher suite é negociada pelos padrões TLS 1.3 do Python/OpenSSL; não é fixada em AES-128-GCM. O AES-128-GCM E2E permanece inalterado.
 

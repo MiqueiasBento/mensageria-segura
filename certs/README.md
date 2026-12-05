@@ -75,7 +75,46 @@ Copie somente os certificados públicos necessários aos clientes, por meio conf
 
 ## Ambiente final com Let's Encrypt
 
-Estas ações dependem dos integrantes; nenhuma emissão pública foi realizada nesta etapa.
+O certificado atual de `mensageria.visi.business` foi reemitido com nova chave em 05/12/2026, com vencimento em **05/03/2027 às 15:55:32 (America/Fortaleza)**. Sua impressão digital SHA256 começa com `B7:39:9A:A2`; a identificação completa e a verificação da troca de chave constam no relatório geral. A cadeia pública copiada para o projeto passou na verificação OpenSSL com as autoridades confiáveis do sistema. A emissão foi manual e, conforme o resultado do Certbot, **não há renovação automática configurada**.
+
+### Integração do certificado emitido
+
+Na raiz do projeto, copie os arquivos com o usuário que executará o chat:
+
+O Certbot pode ser executado de qualquer diretório, pois seus arquivos estão em `/etc/letsencrypt`. Os destinos relativos abaixo dependem de estar na raiz deste repositório; se estiver em outra pasta, utilize os caminhos absolutos do projeto como destinos. Após reemitir, copie os dois arquivos novamente, mesmo que a data de vencimento continue no mesmo dia.
+
+```sh
+mkdir -p certs/tls secrets/tls
+chmod 700 secrets/tls
+sudo install -m 644 -o "$(id -u)" -g "$(id -g)" \
+  /etc/letsencrypt/live/mensageria.visi.business/fullchain.pem certs/tls/fullchain.pem
+sudo install -m 600 -o "$(id -u)" -g "$(id -g)" \
+  /etc/letsencrypt/live/mensageria.visi.business/privkey.pem secrets/tls/privkey.pem
+git check-ignore certs/tls/fullchain.pem secrets/tls/privkey.pem
+```
+
+O último comando deve listar os dois caminhos. Preserve `certs/server.crt` e `secrets/server.key`, que continuam sendo a identidade RSA do TP3. Para a apresentação local com certificado público:
+
+```sh
+# Servidor, no primeiro terminal:
+.venv/bin/python -m src.server.main \
+  --tls-certificado certs/tls/fullchain.pem --tls-chave secrets/tls/privkey.pem
+# Alice e Bob, um processo em cada terminal:
+.venv/bin/python -m src.client.main \
+  --host 127.0.0.1 --tls-hostname mensageria.visi.business
+# Teste negativo: deve falhar antes do handshake da aplicação.
+.venv/bin/python -m src.client.main --host 127.0.0.1 --tls-hostname exemplo.com
+```
+
+Não utilize `--tls-ca`: os clientes devem validar a cadeia pública pela confiança padrão do sistema. `/peers` identifica o destinatário; `/msg <id> Teste com certificado Let's Encrypt` verifica a entrega. Confira `TLSv1.3`, a cipher suite e os UUIDs autenticados nos logs.
+
+Validação repetida em **05/12/2026 após a rotação da chave**, com os processos reais da CLI em loopback: dois clientes negociaram `TLSv1.3 / TLS_AES_256_GCM_SHA384`, concluíram o handshake RSA e trocaram mensagens nos dois sentidos. O hostname incorreto foi rejeitado com `CERTIFICATE_VERIFY_FAILED: Hostname mismatch` e código de saída 1. O `openssl s_client` verificou a cadeia e o hostname corretos com `Verify return code: 0 (ok)`. Os logs do servidor não continham o texto das mensagens. Detalhes no [relatório geral](../docs/relatorio-geral-implementacao.md#integração-operacional-lets-encrypt--05122026).
+
+Antes do vencimento, repita o comando Certbot usado na emissão e conclua o desafio DNS solicitado, ou configure um mecanismo de renovação apropriado. As cópias feitas com `install` não acompanham automaticamente os arquivos em `/etc/letsencrypt/live/`: após renovar, **copie novamente tanto a cadeia quanto a chave**, confira as permissões e reinicie o servidor. Não é necessário substituir o certificado RSA do TP3 para renovar o TLS.
+
+### Emissão em outro domínio
+
+As instruções abaixo servem para novos provisionamentos e dependem dos integrantes:
 
 1. Escolha um domínio sob seu controle e obtenha acesso à sua zona DNS. Sem domínio ou autorização sobre o DNS, mantenha o ambiente local e registre a validação pública como pendente.
 2. Instale o Certbot conforme as instruções oficiais da plataforma. DNS-01 permite emitir para um domínio por comprovação via registro TXT, sem expor o servidor de chat à Internet durante a emissão. Veja [os desafios Let's Encrypt](https://letsencrypt.org/docs/challenge-types/#dns-01-challenge).

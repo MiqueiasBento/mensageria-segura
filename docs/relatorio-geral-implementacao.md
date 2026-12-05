@@ -1,13 +1,14 @@
 # Relatório geral da implementação
 
-**Atualizado em:** 03/12/2026.  
+**Atualizado em:** 05/12/2026.
+
 **Base da revisão:** código em `src/`, testes em `tests/`, scripts e requisitos disponíveis; TP4, etapa 1, na branch `feature/tp4-tls`, a partir de `33df4db`.
 
 ## 1. Escopo e estado atual
 
 A aplicação implementa mensageria de terminal entre múltiplos clientes, com servidor assíncrono, transporte obrigatório TLS 1.3, autenticação do servidor e criptografia ponta a ponta (E2E). O servidor distribui chaves públicas e encaminha mensagens cifradas; não recebe as chaves simétricas E2E dos pares.
 
-O TP3 foi preservado e a proteção TLS do TP4 está implementada e validada com uma CA local. **A validação operacional com Let's Encrypt real permanece pendente. OAuth 2.0/OIDC e autenticação Google não foram implementados nesta etapa.**
+O TP3 foi preservado e a proteção TLS do TP4 está implementada e validada com uma CA local e com o certificado público Let's Encrypt de `mensageria.visi.business`. A validação operacional ocorreu em loopback com dois clientes, confiança padrão do sistema e rejeição de hostname incorreto. **OAuth 2.0/OIDC e autenticação Google não foram implementados nesta etapa.**
 
 Este relatório consolida o estado atual. Os relatórios individuais e documentos de arquitetura/protocolo mencionados anteriormente no README não estão presentes na árvore revisada.
 
@@ -119,6 +120,26 @@ Também foi executada uma demonstração automatizada da CLI com **três process
 
 O comando `.venv/bin/python -m scripts.testes_obrigatorios` também foi executado: os **sete grupos**, totalizando **40 casos**, passaram sobre TLS, incluindo adulteração e replay. Para testar apenas o transporte, use `.venv/bin/python -m pytest -v tests/test_tls.py`.
 
+### Integração operacional Let's Encrypt — 05/12/2026
+
+O certificado público atual em `certs/tls/fullchain.pem` apresenta SAN `mensageria.visi.business`, emissor Let's Encrypt `YE2`, número de série `050AAC63C100E28C78C0DFB5CFE640F595A2` e validade até **05/03/2027 às 15:55:32 (America/Fortaleza)**. Sua impressão digital SHA256 é `b7399aa27bb09e0fe9a7ee65fd0903f40fb24485a6231843c3ab1517be25711e`. A cadeia contém quatro certificados e passou na verificação `openssl verify -purpose sslserver -verify_hostname mensageria.visi.business`, usando as intermediárias do arquivo e a confiança padrão do sistema.
+
+Após a exposição da chave TLS anterior, o integrante reemitiu o certificado com `--new-key` e substituiu os arquivos ativos do projeto. A comparação entre o ponto público anteriormente conhecido e a chave pública do novo certificado confirmou que a chave foi efetivamente trocada. O certificado anterior, com impressão digital iniciada por `8138598b`, não está mais nos caminhos ativos. A revogação do certificado anterior não foi verificada independentemente nesta execução; a validação da nova cadeia não comprova a revogação da anterior.
+
+A cadeia local tem permissão `0644`, a chave `secrets/tls/privkey.pem`, `0600`, e seu diretório, `0700`. `git check-ignore` confirmou a exclusão de `certs/tls/fullchain.pem` e `secrets/tls/privkey.pem`; nenhum desses arquivos está versionado. A chave foi copiada pelo integrante com acesso administrativo, e o contexto TLS carregou a cadeia e a chave com sucesso. A identidade RSA existente do TP3 foi preservada.
+
+Sem alterar código ou testes, foram executados os processos reais da CLI: servidor em `127.0.0.1:8000` e dois clientes com `--host 127.0.0.1 --tls-hostname mensageria.visi.business`, **sem `--tls-ca`**. Resultados:
+
+- Ambos negociaram **TLSv1.3 / TLS_AES_256_GCM_SHA384** e concluíram o handshake RSA do TP3.
+- `/peers` identificou o outro participante nos dois clientes; mensagens E2E foram entregues nos dois sentidos após a rotação do par TLS.
+- O cliente com `--tls-hostname exemplo.com` encerrou com código 1 e `CERTIFICATE_VERIFY_FAILED: Hostname mismatch`, antes do registro da sessão.
+- `openssl s_client -connect 127.0.0.1:8000 -servername mensageria.visi.business -verify_hostname mensageria.visi.business -verify_return_error -tls1_3` concluiu com código 0, TLSv1.3 e `Verify return code: 0 (ok)`.
+- Os logs do servidor mostraram exatamente duas sessões autenticadas e não continham o texto das mensagens. Os clientes saíram com `/sair` e código 0; o servidor foi encerrado corretamente após a verificação. Nenhum serviço de demonstração permaneceu em execução.
+
+Essa validação comprova a confiança pública e a identidade TLS do servidor, mesmo com o endereço de conexão em loopback. Acessibilidade externa por DNS, roteamento e firewall não foi testada.
+
+A validação da CLI e da cadeia foi repetida com o novo par TLS. A suíte completa também foi repetida: **167 testes aprovados em 2,52 s**, sem mudanças no código ou nos testes. Os comandos de integração e o teste negativo com `--tls-hostname exemplo.com` estão em [certs/README.md](../certs/README.md#integração-do-certificado-emitido).
+
 ## 7. Limitações e próximos requisitos
 
 | Aspecto | Estado verificado |
@@ -126,7 +147,7 @@ O comando `.venv/bin/python -m scripts.testes_obrigatorios` também foi executad
 | Confidencialidade e integridade E2E | Implementadas com X25519, HKDF e AES-GCM. |
 | Autenticação do servidor e controle | Pinning, RSA-PSS e envelopes HMAC implementados. |
 | Identidade de pessoas | Ausente: UUID e posse da chave identificam uma sessão. |
-| Transporte TLS 1.3 | Obrigatório e validado com CA local; certificado real Let's Encrypt ainda não validado. |
+| Transporte TLS 1.3 | Validado com CA local e certificado Let's Encrypt real, confiança do sistema e hostname verificado, em loopback. |
 | Login Google e validação OIDC | Pendentes do TP4; não há PKCE, ID Token ou validação JWKS. |
 | Autorização por usuário/domínio | Ausente; não há identidade Google associada à sessão. |
 | Persistência e entrega offline | Ausentes; comunicação depende de sessões conectadas. |
@@ -135,7 +156,7 @@ O servidor é a autoridade confiável do diretório. Se comprometido durante a c
 
 O uso de chaves X25519 efêmeras evita que apenas a obtenção futura da chave RSA permita derivar as chaves E2E passadas, desde que os segredos efêmeros não sejam recuperados. Não há ratchet por mensagem nem garantia de apagamento seguro da memória em Python.
 
-As configurações externas pendentes são obter autorização sobre um domínio e DNS, emitir o certificado Let's Encrypt (incluindo a opção DNS-01), ajustar permissões, rota/firewall e executar a demonstração com confiança pública do sistema. O procedimento está em [certs/README.md](../certs/README.md#ambiente-final-com-lets-encrypt). Nenhum certificado público foi solicitado nesta etapa. Renovação e reinício do servidor são responsabilidade operacional; não há recarga automática nem checagem online de revogação configurada.
+O domínio, a emissão Let's Encrypt, o provisionamento local e a demonstração do chat com confiança pública do sistema foram concluídos. O procedimento está em [certs/README.md](../certs/README.md#ambiente-final-com-lets-encrypt). A emissão manual não possui renovação automática configurada: antes de **05/03/2027**, é necessário renovar, copiar novamente cadeia e chave para o projeto e reiniciar o servidor. Não há recarga automática nem checagem online de revogação configurada. Para uso entre máquinas, rota e firewall dependem da rede da apresentação; essa acessibilidade externa não foi validada.
 
 O próximo desenvolvimento previsto pelo [enunciado do TP4](Orientações%20Trabalho%20Prático%204.md) é Authorization Code com PKCE e validação dos ID Tokens Google no servidor. Essa implementação fica fora desta etapa.
 
@@ -161,6 +182,8 @@ Commits da etapa, sem push ou merge:
 - `6ef5d6b` — `feat(tls): proteger conexões com TLS 1.3 obrigatório`.
 - `deef7e2` — `test(tls): validar transporte seguro e preservar regressões do TP3`.
 - `docs(tls): documentar certificados, execução e resultados da etapa` — documentação, incluindo este relatório.
+- `docs(tls): registrar validação operacional com certificado Let's Encrypt` — integração pública, resultados e renovação, sem alterações no código.
+- `docs(tls): registrar rotação da chave e repetir validação operacional` — identificação do certificado atual e resultados após a substituição do par TLS.
 
 ## Preparação para a apresentação
 
