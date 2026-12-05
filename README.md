@@ -4,7 +4,7 @@
 - Antônio Rewelli de Oliveira dos Santos
 - Miqueias Bento da Silva
 
-Servidor com transporte obrigatório TLS 1.3, identidade RSA-PSS e clientes de terminal com X25519, HKDF-SHA256, AES-128-GCM e proteção contra replay. O servidor distribui chaves públicas por um canal autenticado e encaminha o conteúdo cifrado sem possuir as chaves E2E dos pares. OAuth/OIDC fica para a próxima etapa do TP4.
+Servidor com transporte obrigatório TLS 1.3, identidade RSA-PSS e clientes de terminal com X25519, HKDF-SHA256, AES-128-GCM e proteção contra replay. O servidor distribui chaves públicas por um canal autenticado e encaminha o conteúdo cifrado sem possuir as chaves E2E dos pares. A autenticação Google via OAuth 2.0/OIDC é obrigatória antes do registro de cada sessão. A validação com contas reais ainda depende de login manual no navegador.
 
 ## Preparar e executar
 
@@ -19,6 +19,15 @@ python3 -m venv .venv
 ```
 
 O último comando é executado **uma vez**: cria `secrets/server.key` e `certs/server.crt`. Ele recusa sobrescrever arquivos existentes. A chave privada fica somente no servidor, com permissão `0600`; esses dois arquivos locais são ignorados pelo Git. No mesmo computador, os clientes já usam o certificado gerado. Em computadores diferentes, copie **somente o certificado** do servidor para os clientes por um meio confiável antes de conectar. Consulte [certs/README.md](certs/README.md).
+
+Configure o OAuth Desktop no Google Cloud e mantenha o JSON local em `certs/client_secret*.json` (ignorado pelo Git). Execute o bloco abaixo **em cada terminal da demonstração**, na raiz do projeto. Ele seleciona o único JSON local e configura a audiência do servidor, sem exibir seu conteúdo:
+
+```sh
+export GOOGLE_OAUTH_CREDENTIALS="$(.venv/bin/python -c 'from pathlib import Path; p=list(Path("certs").glob("client_secret*.json")); assert len(p)==1; print(p[0].resolve())')"
+export GOOGLE_CLIENT_ID="$(.venv/bin/python -c 'import json,os; print(json.load(open(os.environ["GOOGLE_OAUTH_CREDENTIALS"]))["installed"]["client_id"])')"
+```
+
+O servidor aceita `--oauth-client-id` ou `GOOGLE_CLIENT_ID`, configurado localmente, nunca pelo cliente na rede. O cliente aceita `--oauth-credenciais` ou `GOOGLE_OAUTH_CREDENTIALS`. Ambos aceitam `--auth-timeout` entre 10 e 600 segundos (padrão 180); esse prazo é separado do handshake RSA de 10 segundos.
 
 Provisione também o **certificado TLS**, separado da identidade RSA acima. Para desenvolvimento local, siga os comandos de criação de CA e certificado em [certs/README.md](certs/README.md#desenvolvimento-local). Depois abra três terminais na raiz:
 
@@ -46,13 +55,25 @@ O endereço de conexão continua sendo `127.0.0.1:8000`; a identidade TLS valida
 
 **Validação operacional repetida em 05/12/2026 após a troca do par TLS:** dois clientes com o certificado real e confiança padrão do sistema negociaram TLS 1.3, trocaram mensagens E2E nos dois sentidos e rejeitaram o hostname `exemplo.com`. O certificado atual tem impressão digital SHA256 iniciada por `B7:39:9A:A2`. O `openssl s_client` confirmou `Verify return code: 0 (ok)`. A validação utilizou loopback; acessibilidade externa não foi testada. Evidências no [relatório geral](docs/relatorio-geral-implementacao.md#integração-operacional-lets-encrypt--05122026).
 
+## Autenticação e demonstração Google
+
+O fluxo é `TLS → AUTH_CHALLENGE → Google com PKCE → GOOGLE_AUTH → AUTH_OK + UUID → REGISTER → HANDSHAKE → READY → CLIENT_LIST → E2E`. OAuth 2.0 autoriza acesso; OpenID Connect acrescenta o ID Token usado para autenticar a pessoa. O código de autorização é trocado com PKCE S256; `state` vincula a resposta ao cliente, e o nonce OIDC vincula o token à conexão do servidor.
+
+Com as variáveis acima configuradas, inicie o servidor com o certificado Let's Encrypt e dois clientes pelos comandos anteriores. O cliente abre o navegador para selecionar uma conta Google; use contas diferentes nos dois terminais e usuários de teste autorizados no Google Auth Platform. O callback HTTP usa somente `127.0.0.1` em porta dinâmica e é encerrado ao concluir, falhar ou cancelar. Não há fluxo de colar códigos, solicitação de senha, refresh token ou persistência de tokens.
+
+Depois do login, confira a identidade e o UUID com `/id`, liste `/peers` e envie mensagens nos dois sentidos. Uma conexão TLS que enviar `REGISTER` sem autenticação é encerrada, sem receber o diretório. Execute os testes de rejeição com `.venv/bin/python -m pytest -v tests/test_oidc.py`. A demonstração com login real Google **permanece pendente**; os testes usam assinaturas temporárias e não validam contas reais.
+
+O servidor verifica RS256 com as [JWKS oficiais do Google](https://www.googleapis.com/oauth2/v3/certs), `iss`, `aud`, `exp`, `iat`, `sub`, `email`, `email_verified`, `nonce` e `azp` quando aplicável. Rejeita tokens expirados; permite 30 segundos de diferença para emissão futura e idade máxima de emissão de 300 segundos mais essa tolerância. As chaves são renovadas ao expirar o cache ou faltar um `kid`, respeitando Cache-Control/Age e limite local de 300 segundos. Requisições externas têm timeout de 5 segundos e falham sem autorizar a sessão.
+
+As sessões guardam apenas `sub` e e-mail verificado, além do estado anterior. O servidor gera um novo UUID a cada login e exige o mesmo no REGISTER. A política permite qualquer conta Google validada para a audiência configurada, sem restrição de domínio ou limite por pessoa. O token é validado no login; sua expiração posterior não encerra uma conexão já estabelecida. Desconectar exige novo login e novo desafio. O limite de 128 inclui conexões TLS aguardando autenticação.
+
 ## Usar o chat
 
 | Comando | Ação |
 | --- | --- |
 | `/peers` | Lista participantes, UUID completo e impressão digital da chave pública. |
 | `/msg <id> <texto>` | Envia texto ao UUID completo ou a um prefixo único, por exemplo, os oito primeiros caracteres. |
-| `/id` | Mostra o próprio UUID. |
+| `/id` | Mostra identidade Google e UUID da sessão. |
 | `/ajuda` | Mostra os comandos. |
 | `/sair` | Fecha a conexão e remove a sessão. |
 
@@ -77,7 +98,9 @@ Na conexão, os logs mostram `TLSv1.3`, `cipher=...` e, após o handshake da apl
 
 - [Relatório geral da implementação](docs/relatorio-geral-implementacao.md): arquitetura, protocolo, mecanismos criptográficos, validação e limitações atuais.
 - [Orientações do TP3](docs/Orientações%20Trabalho%20Prático%203.md): requisitos da mensageria E2E.
-- [Orientações do TP4](docs/Orientações%20Trabalho%20Prático%204.md): TLS implementado nesta etapa; Google OAuth 2.0/OIDC pendente.
+- [Orientações do TP4](docs/Orientações%20Trabalho%20Prático%204.md): TLS e Google OAuth 2.0/OIDC implementados; demonstração Google real pendente.
 - [Provisionamento dos certificados](certs/README.md): identidade RSA pinada, CA local e TLS com Let's Encrypt.
 
-O servidor é a autoridade confiável para o diretório de chaves. O certificado RSA pinado autentica o handshake da aplicação e o certificado TLS valida o transporte. Um servidor comprometido pode falsificar o diretório; resistir a esse cenário exigiria autenticação independente das chaves dos usuários. UUIDs identificam sessões, não comprovam a identidade de pessoas. TLS cifra os metadados em cada conexão cliente–servidor, mas o servidor ainda os conhece; tamanhos e horários do tráfego continuam observáveis na rede. Somente as mensagens entre clientes têm confidencialidade E2E.
+O servidor é a autoridade confiável para o diretório de chaves. O certificado RSA pinado autentica o handshake da aplicação e o certificado TLS valida o transporte. Um servidor comprometido pode falsificar o diretório; resistir a esse cenário exigiria autenticação independente das chaves dos usuários. UUIDs identificam sessões; a identidade Google validada é associada pelo `sub`. TLS cifra os metadados em cada conexão cliente–servidor, mas o servidor ainda os conhece; tamanhos e horários do tráfego continuam observáveis na rede. Somente as mensagens entre clientes têm confidencialidade E2E.
+
+Resultado da etapa OIDC: **206 testes aprovados**, preservando os 167 anteriores; 39 casos novos. Cenários obrigatórios também foram executados. Configuração e pendências detalhadas no relatório geral.

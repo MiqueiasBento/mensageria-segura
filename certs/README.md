@@ -1,5 +1,7 @@
 # Provisionamento dos certificados
 
+Após a integração OIDC, os comandos de servidor e cliente deste guia exigem também as variáveis OAuth descritas no [README](../README.md#preparar-e-executar). Os certificados continuam independentes do login Google.
+
 ## Identidade RSA do TP3
 
 Há dois mecanismos independentes. `--certificado` e `--chave` configuram a identidade RSA pinada do handshake da aplicação. `--tls-certificado` e `--tls-chave` configuram o transporte TLS 1.3. **Não substitua o certificado RSA pelo certificado TLS.**

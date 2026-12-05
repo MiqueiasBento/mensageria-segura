@@ -2,13 +2,13 @@
 
 **Atualizado em:** 05/12/2026.
 
-**Base da revisão:** código em `src/`, testes em `tests/`, scripts e requisitos disponíveis; TP4, etapa 1, na branch `feature/tp4-tls`, a partir de `33df4db`.
+**Base da revisão:** código em `src/`, testes em `tests/`, scripts e requisitos disponíveis; TP4, etapa 2, na branch `feature/tp4-oidc`, a partir da implementação TLS validada.
 
 ## 1. Escopo e estado atual
 
 A aplicação implementa mensageria de terminal entre múltiplos clientes, com servidor assíncrono, transporte obrigatório TLS 1.3, autenticação do servidor e criptografia ponta a ponta (E2E). O servidor distribui chaves públicas e encaminha mensagens cifradas; não recebe as chaves simétricas E2E dos pares.
 
-O TP3 foi preservado e a proteção TLS do TP4 está implementada e validada com uma CA local e com o certificado público Let's Encrypt de `mensageria.visi.business`. A validação operacional ocorreu em loopback com dois clientes, confiança padrão do sistema e rejeição de hostname incorreto. **OAuth 2.0/OIDC e autenticação Google não foram implementados nesta etapa.**
+O TP3 foi preservado e a proteção TLS do TP4 está implementada e validada com uma CA local e com o certificado público Let's Encrypt de `mensageria.visi.business`. A validação operacional ocorreu em loopback com dois clientes, confiança padrão do sistema e rejeição de hostname incorreto. **OAuth 2.0/OIDC está implementado e testado com tokens temporários; login com contas Google reais permanece pendente.**
 
 Este relatório consolida o estado atual. Os relatórios individuais e documentos de arquitetura/protocolo mencionados anteriormente no README não estão presentes na árvore revisada.
 
@@ -35,7 +35,7 @@ As sessões e mensagens são tratadas em memória, sem banco de dados ou histór
 
 Antes de transmitir qualquer mensagem da aplicação, o cliente estabelece TLS 1.3 e valida a cadeia, a vigência e o hostname do certificado de transporte. A cadeia é verificada pelas CAs do sistema; uma CA adicional pode ser configurada explicitamente para desenvolvimento. O endereço de conexão e o hostname esperado podem ser diferentes. O servidor só entrega a conexão ao handler da aplicação após o handshake TLS; não existe fallback para TCP puro.
 
-1. O cliente gera UUIDv4 e um par X25519 efêmero, renovado a cada conexão, e envia `REGISTER` com UUID e chave pública em Base64.
+1. Após TLS, o servidor envia AUTH_CHALLENGE com nonce. O cliente executa OAuth Google com PKCE, envia GOOGLE_AUTH e recebe AUTH_OK com um UUID atribuído pelo servidor. Com esse UUID e seu par X25519 efêmero, envia REGISTER.
 2. O servidor cria um par X25519 para o handshake e responde com `HANDSHAKE`, versão 1, chave pública efêmera, certificado, assinatura e salt de 16 bytes. O salt é comum aos clientes da mesma execução e renovado ao reiniciar o servidor.
 3. O cliente compara o certificado recebido com a cópia provisionada, verifica sua validade e a assinatura do handshake. Ambos derivam chaves direcionais de controle a partir do ECDH cliente–servidor.
 4. O cliente envia `READY` autenticado. Somente após essa prova de posse da chave o servidor registra a sessão, envia `CLIENT_LIST` e notifica os demais com `CLIENT_JOINED`.
@@ -146,10 +146,10 @@ A validação da CLI e da cadeia foi repetida com o novo par TLS. A suíte compl
 | --- | --- |
 | Confidencialidade e integridade E2E | Implementadas com X25519, HKDF e AES-GCM. |
 | Autenticação do servidor e controle | Pinning, RSA-PSS e envelopes HMAC implementados. |
-| Identidade de pessoas | Ausente: UUID e posse da chave identificam uma sessão. |
+| Identidade de pessoas | Google sub e e-mail verificado associados à sessão. |
 | Transporte TLS 1.3 | Validado com CA local e certificado Let's Encrypt real, confiança do sistema e hostname verificado, em loopback. |
-| Login Google e validação OIDC | Pendentes do TP4; não há PKCE, ID Token ou validação JWKS. |
-| Autorização por usuário/domínio | Ausente; não há identidade Google associada à sessão. |
+| Login Google e validação OIDC | Implementados com PKCE, ID Token e JWKS; demonstração Google real pendente. |
+| Autorização | Qualquer conta Google validada para a audiência configurada; sem restrição adicional por domínio. |
 | Persistência e entrega offline | Ausentes; comunicação depende de sessões conectadas. |
 
 O servidor é a autoridade confiável do diretório. Se comprometido durante a comunicação, pode substituir chaves públicas e intermediar sessões; o pinning não fornece autenticação independente entre pessoas. TLS protege os metadados em trânsito, mas o servidor continua conhecendo o diretório e o roteamento; tamanhos e horários dos pacotes continuam observáveis.
@@ -158,7 +158,7 @@ O uso de chaves X25519 efêmeras evita que apenas a obtenção futura da chave R
 
 O domínio, a emissão Let's Encrypt, o provisionamento local e a demonstração do chat com confiança pública do sistema foram concluídos. O procedimento está em [certs/README.md](../certs/README.md#ambiente-final-com-lets-encrypt). A emissão manual não possui renovação automática configurada: antes de **05/03/2027**, é necessário renovar, copiar novamente cadeia e chave para o projeto e reiniciar o servidor. Não há recarga automática nem checagem online de revogação configurada. Para uso entre máquinas, rota e firewall dependem da rede da apresentação; essa acessibilidade externa não foi validada.
 
-O próximo desenvolvimento previsto pelo [enunciado do TP4](Orientações%20Trabalho%20Prático%204.md) é Authorization Code com PKCE e validação dos ID Tokens Google no servidor. Essa implementação fica fora desta etapa.
+Authorization Code com PKCE e validação de ID Tokens foram integrados nesta etapa, conforme o enunciado do TP4. A próxima validação depende de login humano em duas contas Google.
 
 ## 8. Decisões e arquivos da etapa TLS
 
@@ -194,3 +194,25 @@ Commits da etapa, sem push ou merge:
 | `src/client/messaging.py`: `conectar`, `_handshake`; `src/server/connection.py`: `atender_cliente` | TLS → REGISTER → HANDSHAKE RSA → READY → diretório autenticado. |
 | `src/client/peers.py`: `preparar_envio`, `processar_recebimento`; `src/server/relay.py`: `encaminhar` | E2E, adulteração/replay e por que o relay não decifra o conteúdo. |
 | `tests/test_tls.py` e `tests/test_integration.py` | Evidências de negociação, rejeições e preservação das garantias do TP3. |
+
+## 9. Etapa OIDC — implementação e validação
+
+A suíte inicial executada antes das alterações teve **167 testes aprovados em 2,59 s**. O JSON OAuth Desktop foi identificado sem exibir conteúdo; estava sem proteção no Git. A regra `client_secret*.json` foi acrescentada antes dos commits, e foi confirmado que o arquivo não está rastreado. O AGENTS.md local foi preservado fora dos commits. O certificado Let's Encrypt atual e todos os mecanismos criptográficos do TP3 foram preservados.
+
+Foram adicionados `src/client/google_auth.py`, `src/server/token_validator.py` e `tests/test_oidc.py`. Foram modificados os módulos de inicialização, conexão, mensageria e sessões, requirements.txt, .gitignore, fixtures e testes de integração, além do README e deste relatório. A adaptação da reconexão exige um novo UUID atribuído pelo servidor; as verificações de novas chaves, contadores e rejeição de replay continuam presentes. O teste de UUID duplicado injeta uma colisão no gerador somente nos testes para preservar a verificação do registro.
+
+Dependências: google-auth-oauthlib 1.5.0 (com google-auth 2.63.3), PyJWT 2.15.1 e dependências transitivas requests/requests-oauthlib/oauthlib, todas fixadas em requirements.txt. google-auth-oauthlib fornece o fluxo Desktop, state e geração PKCE S256; PyJWT verifica a assinatura RS256 usando as JWKS JSON oficiais de `https://www.googleapis.com/oauth2/v3/certs`, em vez do endpoint de certificados X.509 PEM. Não houve implementação manual de assinatura JWT ou PKCE. Referências: [Google OIDC](https://developers.google.com/identity/openid-connect/openid-connect) e [PyJWT](https://pyjwt.readthedocs.io/en/stable/api.html).
+
+O fluxo completo é TLS 1.3 → desafio exclusivo → login Google com Authorization Code + PKCE → ID Token → validação → UUID gerado pelo servidor → REGISTER com esse UUID → assinatura RSA-PSS e pinning → READY → diretório AUTH → E2E. State protege a resposta OAuth ao cliente; nonce associa o ID Token ao desafio daquela conexão. O callback é HTTP em 127.0.0.1, porta dinâmica, com logs de acesso suprimidos e encerramento em sucesso, falha, timeout ou cancelamento. A operação roda em thread; não bloqueia o event loop. A interface continua com os mesmos comandos; /id acrescenta identidade Google.
+
+O validador fixa RS256 e a audiência do servidor; verifica assinatura, emissor Google, expiração, emissão, sub não vazio, e-mail e email_verified estritamente verdadeiro, nonce e azp quando presente ou necessário por múltiplas audiências. Rejeita expiração já atingida; a tolerância temporal de 30 segundos vale para emissão futura, e a idade máxima aceita é 300 segundos mais tolerância. O token nunca é guardado na sessão: somente sub e e-mail verificado. O cache respeita Cache-Control/Age, até 300 segundos; kid desconhecido força atualização, sem aceitar chave enviada pelo cliente. As chamadas externas usam timeout de 5 segundos; falhas negam o login. Há prazo humano de 180 segundos, configurável de 10 a 600, independente dos 10 segundos do handshake RSA. Até 128 conexões TLS, incluindo pendentes, são admitidas.
+
+A autorização mínima permite contas Google com token válido para a audiência configurada. Várias sessões da mesma conta são permitidas. Não há restrição por domínio nem persistência. A expiração do ID Token após autenticação não derruba a sessão: ele comprova o login, enquanto a sessão dura até a desconexão. Não há refresh token ou renovação silenciosa; cada conexão exige autenticação com novo nonce e UUID.
+
+**Resultados:** 206 testes aprovados em 3,40 s (167 anteriores e 39 casos novos), incluindo tokens realmente assinados com chaves temporárias e JWKS controladas, adulteração, claims, replay entre conexões, identidade, limites, PKCE S256, state, callback HTTP local, cancelamento, ausência de ID Token e timeout. Os sete grupos obrigatórios (40 casos) foram repetidos. `pip check` não encontrou incompatibilidades. Uma verificação adicional com os processos da aplicação, certificado Let's Encrypt real e confiança padrão do sistema confirmou TLS 1.3 e rejeição de REGISTER sem autenticação, sem registrar sessão nem enviar o diretório. Não foi realizado login Google real nem acesso automatizado às contas.
+
+**Execução manual:** siga o bloco de configuração de GOOGLE_OAUTH_CREDENTIALS e GOOGLE_CLIENT_ID no README, em cada terminal. Inicie o servidor com `--tls-certificado certs/tls/fullchain.pem --tls-chave secrets/tls/privkey.pem`. Abra dois clientes com `--host 127.0.0.1 --tls-hostname mensageria.visi.business`; não use --tls-ca. Selecione contas de teste diferentes no navegador, confira /id e /peers, e troque mensagens E2E nos dois sentidos. Confira que apenas metadados aparecem no servidor. A demonstração com duas contas, consentimento e entrega real está **pendente de interação humana**. Clientes antigos anônimos são incompatíveis e não recebem o diretório. Os comandos anteriores deste relatório referentes à etapa TLS pressupõem agora a configuração OAuth descrita no README.
+
+**Preparação para a apresentação:** estudar `google_auth.carregar_fluxo`, `obter_token` e `autenticar` (PKCE, state, nonce e callback); `ValidadorToken.validar` e `_obter_chave` (assinatura, claims e cache); `atender_cliente` (etapas, nonce, UUID e admissão); `Cliente.conectar` e `RegistroSessoes.registrar_cliente` (integração e associação de identidade). Os testes em test_oidc.py mostram as rejeições sem usar contas reais.
+
+Commits OIDC (sem push ou merge): `a7b24e4` — fluxo Google com PKCE; `def90aa` — validação e sessões; `73b9bec` — testes; `docs(oidc): documentar configuração e execução do TP4` — README, guia de certificados e este relatório. Nenhum JSON OAuth, certificado, chave ou token foi incluído.
