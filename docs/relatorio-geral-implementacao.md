@@ -8,7 +8,7 @@
 
 A aplicação implementa mensageria de terminal entre múltiplos clientes, com servidor assíncrono, transporte obrigatório TLS 1.3, autenticação do servidor e criptografia ponta a ponta (E2E). O servidor distribui chaves públicas e encaminha mensagens cifradas; não recebe as chaves simétricas E2E dos pares.
 
-O TP3 foi preservado e a proteção TLS do TP4 está implementada e validada com uma CA local e com o certificado público Let's Encrypt de `mensageria.visi.business`. A validação operacional ocorreu em loopback com dois clientes, confiança padrão do sistema e rejeição de hostname incorreto. **OAuth 2.0/OIDC está implementado e testado com tokens temporários; login com contas Google reais permanece pendente.**
+O TP3 foi preservado e a proteção TLS do TP4 está implementada e validada com uma CA local e com o certificado público Let's Encrypt de `mensageria.visi.business`. A validação operacional ocorreu em loopback com dois clientes, confiança padrão do sistema e rejeição de hostname incorreto. **OAuth 2.0/OIDC está implementado e testado com tokens temporários; login com duas contas Google reais foi demonstrado pelos integrantes.**
 
 Este relatório consolida o estado atual. Os relatórios individuais e documentos de arquitetura/protocolo mencionados anteriormente no README não estão presentes na árvore revisada.
 
@@ -148,7 +148,7 @@ A validação da CLI e da cadeia foi repetida com o novo par TLS. A suíte compl
 | Autenticação do servidor e controle | Pinning, RSA-PSS e envelopes HMAC implementados. |
 | Identidade de pessoas | Google sub e e-mail verificado associados à sessão. |
 | Transporte TLS 1.3 | Validado com CA local e certificado Let's Encrypt real, confiança do sistema e hostname verificado, em loopback. |
-| Login Google e validação OIDC | Implementados com PKCE, ID Token e JWKS; demonstração Google real pendente. |
+| Login Google e validação OIDC | Implementados com PKCE, ID Token e JWKS; demonstração com duas contas Google reais relatada pelos integrantes. |
 | Autorização | Qualquer conta Google validada para a audiência configurada; sem restrição adicional por domínio. |
 | Persistência e entrega offline | Ausentes; comunicação depende de sessões conectadas. |
 
@@ -158,7 +158,7 @@ O uso de chaves X25519 efêmeras evita que apenas a obtenção futura da chave R
 
 O domínio, a emissão Let's Encrypt, o provisionamento local e a demonstração do chat com confiança pública do sistema foram concluídos. O procedimento está em [certs/README.md](../certs/README.md#ambiente-final-com-lets-encrypt). A emissão manual não possui renovação automática configurada: antes de **05/03/2027**, é necessário renovar, copiar novamente cadeia e chave para o projeto e reiniciar o servidor. Não há recarga automática nem checagem online de revogação configurada. Para uso entre máquinas, rota e firewall dependem da rede da apresentação; essa acessibilidade externa não foi validada.
 
-Authorization Code com PKCE e validação de ID Tokens foram integrados nesta etapa, conforme o enunciado do TP4. A próxima validação depende de login humano em duas contas Google.
+Authorization Code com PKCE e validação de ID Tokens foram integrados nesta etapa, conforme o enunciado do TP4. O login humano em duas contas Google foi demonstrado pelos integrantes, com evidências descritas na consolidação abaixo.
 
 ## 8. Decisões e arquivos da etapa TLS
 
@@ -211,8 +211,18 @@ A autorização mínima permite contas Google com token válido para a audiênci
 
 **Resultados:** 206 testes aprovados em 3,40 s (167 anteriores e 39 casos novos), incluindo tokens realmente assinados com chaves temporárias e JWKS controladas, adulteração, claims, replay entre conexões, identidade, limites, PKCE S256, state, callback HTTP local, cancelamento, ausência de ID Token e timeout. Os sete grupos obrigatórios (40 casos) foram repetidos. `pip check` não encontrou incompatibilidades. Uma verificação adicional com os processos da aplicação, certificado Let's Encrypt real e confiança padrão do sistema confirmou TLS 1.3 e rejeição de REGISTER sem autenticação, sem registrar sessão nem enviar o diretório. Não foi realizado login Google real nem acesso automatizado às contas.
 
-**Execução manual:** siga o bloco de configuração de GOOGLE_OAUTH_CREDENTIALS e GOOGLE_CLIENT_ID no README, em cada terminal. Inicie o servidor com `--tls-certificado certs/tls/fullchain.pem --tls-chave secrets/tls/privkey.pem`. Abra dois clientes com `--host 127.0.0.1 --tls-hostname mensageria.visi.business`; não use --tls-ca. Selecione contas de teste diferentes no navegador, confira /id e /peers, e troque mensagens E2E nos dois sentidos. Confira que apenas metadados aparecem no servidor. A demonstração com duas contas, consentimento e entrega real está **pendente de interação humana**. Clientes antigos anônimos são incompatíveis e não recebem o diretório. Os comandos anteriores deste relatório referentes à etapa TLS pressupõem agora a configuração OAuth descrita no README.
+**Execução manual:** siga o bloco de configuração de GOOGLE_OAUTH_CREDENTIALS e GOOGLE_CLIENT_ID no README, em cada terminal. Inicie o servidor com `--tls-certificado certs/tls/fullchain.pem --tls-chave secrets/tls/privkey.pem`. Abra dois clientes com `--host 127.0.0.1 --tls-hostname mensageria.visi.business`; não use --tls-ca. Selecione contas de teste diferentes no navegador, confira /id e /peers, e troque mensagens E2E nos dois sentidos. Confira que apenas metadados aparecem no servidor. A demonstração com duas contas e entrega real foi **realizada pelos integrantes**, que forneceram os logs do servidor e dos dois clientes. Clientes antigos anônimos são incompatíveis e não recebem o diretório. Os comandos anteriores deste relatório referentes à etapa TLS pressupõem agora a configuração OAuth descrita no README.
 
 **Preparação para a apresentação:** estudar `google_auth.carregar_fluxo`, `obter_token` e `autenticar` (PKCE, state, nonce e callback); `ValidadorToken.validar` e `_obter_chave` (assinatura, claims e cache); `atender_cliente` (etapas, nonce, UUID e admissão); `Cliente.conectar` e `RegistroSessoes.registrar_cliente` (integração e associação de identidade). Os testes em test_oidc.py mostram as rejeições sem usar contas reais.
 
 Commits OIDC (sem push ou merge): `a7b24e4` — fluxo Google com PKCE; `def90aa` — validação e sessões; `73b9bec` — testes; `docs(oidc): documentar configuração e execução do TP4` — README, guia de certificados e este relatório. Nenhum JSON OAuth, certificado, chave ou token foi incluído.
+
+## 10. Consolidação da validação operacional
+
+Os integrantes forneceram evidências de login Google real em duas contas distintas, uma pessoal e uma institucional. Os clientes receberam UUIDs distintos, apresentaram a identidade autenticada e trocaram mensagens nos dois sentidos, sob TLSv1.3 com TLS_AES_256_GCM_SHA384. Essa validação manual foi executada pelos integrantes; a revisão conferiu os logs fornecidos e o código correspondente, sem acessar suas contas.
+
+Os logs do servidor mostram conexões, UUIDs autenticados e relays com origem, destino e tamanho (96 e 114 bytes), sem texto das mensagens. `src/server/sessions.py` guarda `sub` e e-mail verificado em `Sessao.identidade`; não é necessário imprimir esses dados em cada relay. `src/server/relay.py` encaminha o payload opaco e registra apenas metadados. Os textos aparecem nas interfaces dos clientes, como esperado. Os avisos do processo do navegador no segundo terminal não impediram o login e a entrega demonstrados. Nenhum e-mail pessoal, sub real, token ou conteúdo integral das conversas foi copiado para a documentação.
+
+A suíte completa foi repetida nesta consolidação: **206 testes aprovados em 3,58 s**, incluindo verificações da política de logs e do estado de identidade das sessões. A branch de implementação permanece `feature/tp4-oidc`, com commits separados por implementação, testes e documentação; não houve squash, reescrita do histórico, push ou merge automático. O AGENTS.md local não versionado foi preservado. As credenciais OAuth, a cadeia TLS e a chave privada continuam ignoradas e não rastreadas.
+
+**Revogação do certificado anterior:** confirmação independente ainda pendente. O serial a verificar é `05EF0D740E17B0FA4FEBB03E7E913892144F`, distinto do certificado ativo. A CRL atual publicada em `https://ye2.c.lencr.org/35.crl` teve sua assinatura verificada com o certificado intermediário YE2, mas não contém esse serial. A busca nas partições 0–63 também não o localizou, e a consulta ao monitor público de certificados retornou HTTP 502. Isso é inconclusivo: a ausência em listas consultadas não demonstra revogação nem validade do certificado anterior. Para identificar a lista exata, foi solicitado ao integrante executar `sudo openssl x509 -in /etc/letsencrypt/archive/mensageria.visi.business/cert1.pem -noout -serial -ext crlDistributionPoints`. O acesso administrativo é necessário apenas para ler os metadados públicos do arquivo antigo; nenhuma chave privada foi solicitada ou utilizada para essa consulta. A aplicação não ganhou um verificador de CRL: trata-se de auditoria operacional separada.

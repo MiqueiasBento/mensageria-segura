@@ -4,7 +4,7 @@
 - Antônio Rewelli de Oliveira dos Santos
 - Miqueias Bento da Silva
 
-Servidor com transporte obrigatório TLS 1.3, identidade RSA-PSS e clientes de terminal com X25519, HKDF-SHA256, AES-128-GCM e proteção contra replay. O servidor distribui chaves públicas por um canal autenticado e encaminha o conteúdo cifrado sem possuir as chaves E2E dos pares. A autenticação Google via OAuth 2.0/OIDC é obrigatória antes do registro de cada sessão. A validação com contas reais ainda depende de login manual no navegador.
+Servidor com transporte obrigatório TLS 1.3, identidade RSA-PSS e clientes de terminal com X25519, HKDF-SHA256, AES-128-GCM e proteção contra replay. O servidor distribui chaves públicas por um canal autenticado e encaminha o conteúdo cifrado sem possuir as chaves E2E dos pares. A autenticação Google via OAuth 2.0/OIDC é obrigatória antes do registro de cada sessão. A validação manual com duas contas Google distintas foi demonstrada pelos integrantes.
 
 ## Preparar e executar
 
@@ -61,7 +61,7 @@ O fluxo é `TLS → AUTH_CHALLENGE → Google com PKCE → GOOGLE_AUTH → AUTH_
 
 Com as variáveis acima configuradas, inicie o servidor com o certificado Let's Encrypt e dois clientes pelos comandos anteriores. O cliente abre o navegador para selecionar uma conta Google; use contas diferentes nos dois terminais e usuários de teste autorizados no Google Auth Platform. O callback HTTP usa somente `127.0.0.1` em porta dinâmica e é encerrado ao concluir, falhar ou cancelar. Não há fluxo de colar códigos, solicitação de senha, refresh token ou persistência de tokens.
 
-Depois do login, confira a identidade e o UUID com `/id`, liste `/peers` e envie mensagens nos dois sentidos. Uma conexão TLS que enviar `REGISTER` sem autenticação é encerrada, sem receber o diretório. Execute os testes de rejeição com `.venv/bin/python -m pytest -v tests/test_oidc.py`. A demonstração com login real Google **permanece pendente**; os testes usam assinaturas temporárias e não validam contas reais.
+Depois do login, confira a identidade e o UUID com `/id`, liste `/peers` e envie mensagens nos dois sentidos. Uma conexão TLS que enviar `REGISTER` sem autenticação é encerrada, sem receber o diretório. Execute os testes de rejeição com `.venv/bin/python -m pytest -v tests/test_oidc.py`. A demonstração com duas contas Google reais foi realizada pelos integrantes: login, identificação das sessões e mensagens E2E nos dois sentidos. Os testes automatizados continuam usando assinaturas temporárias, sem acessar contas reais.
 
 O servidor verifica RS256 com as [JWKS oficiais do Google](https://www.googleapis.com/oauth2/v3/certs), `iss`, `aud`, `exp`, `iat`, `sub`, `email`, `email_verified`, `nonce` e `azp` quando aplicável. Rejeita tokens expirados; permite 30 segundos de diferença para emissão futura e idade máxima de emissão de 300 segundos mais essa tolerância. As chaves são renovadas ao expirar o cache ou faltar um `kid`, respeitando Cache-Control/Age e limite local de 300 segundos. Requisições externas têm timeout de 5 segundos e falham sem autorizar a sessão.
 
@@ -98,7 +98,7 @@ Na conexão, os logs mostram `TLSv1.3`, `cipher=...` e, após o handshake da apl
 
 - [Relatório geral da implementação](docs/relatorio-geral-implementacao.md): arquitetura, protocolo, mecanismos criptográficos, validação e limitações atuais.
 - [Orientações do TP3](docs/Orientações%20Trabalho%20Prático%203.md): requisitos da mensageria E2E.
-- [Orientações do TP4](docs/Orientações%20Trabalho%20Prático%204.md): TLS e Google OAuth 2.0/OIDC implementados; demonstração Google real pendente.
+- [Orientações do TP4](docs/Orientações%20Trabalho%20Prático%204.md): TLS e Google OAuth 2.0/OIDC implementados; demonstração Google real realizada pelos integrantes.
 - [Provisionamento dos certificados](certs/README.md): identidade RSA pinada, CA local e TLS com Let's Encrypt.
 
 O servidor é a autoridade confiável para o diretório de chaves. O certificado RSA pinado autentica o handshake da aplicação e o certificado TLS valida o transporte. Um servidor comprometido pode falsificar o diretório; resistir a esse cenário exigiria autenticação independente das chaves dos usuários. UUIDs identificam sessões; a identidade Google validada é associada pelo `sub`. TLS cifra os metadados em cada conexão cliente–servidor, mas o servidor ainda os conhece; tamanhos e horários do tráfego continuam observáveis na rede. Somente as mensagens entre clientes têm confidencialidade E2E.

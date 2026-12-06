@@ -159,6 +159,6 @@ openssl s_client -connect chat.seudominio.com.br:8000 \
   -verify_return_error -tls1_3
 ```
 
-Esse comando verifica somente o transporte; sem o `REGISTER`, o servidor encerra a conexão após o prazo do handshake da aplicação. Os testes completos e independentes de serviços externos são executados com `.venv/bin/python -m pytest -q`.
+Esse comando verifica somente o transporte; sem concluir a autenticação Google, o servidor encerra a conexão após o prazo de autenticação; o comando não testa o login nem a mensageria. Os testes completos e independentes de serviços externos são executados com `.venv/bin/python -m pytest -q`.
 
-TLS não autentica as pessoas nesta etapa. O servidor continua conhecendo os metadados administrativos; somente o conteúdo das mensagens possui proteção E2E. Tamanhos e horários dos pacotes continuam observáveis. Não há recarga automática dos certificados nem garantia de revogação online por OCSP/CRL configurada pela aplicação.
+TLS autentica o transporte; o login Google/OIDC, integrado posteriormente, autentica as pessoas. O servidor continua conhecendo os metadados administrativos; somente o conteúdo das mensagens possui proteção E2E. Tamanhos e horários dos pacotes continuam observáveis. Não há recarga automática dos certificados nem garantia de revogação online por OCSP/CRL configurada pela aplicação.
