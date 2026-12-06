@@ -79,6 +79,8 @@ Copie somente os certificados públicos necessários aos clientes, por meio conf
 
 O certificado atual de `mensageria.visi.business` foi reemitido com nova chave em 05/12/2026, com vencimento em **05/03/2027 às 15:55:32 (America/Fortaleza)**. Sua impressão digital SHA256 começa com `B7:39:9A:A2`; a identificação completa e a verificação da troca de chave constam no relatório geral. A cadeia pública copiada para o projeto passou na verificação OpenSSL com as autoridades confiáveis do sistema. A emissão foi manual e, conforme o resultado do Certbot, **não há renovação automática configurada**.
 
+A revogação do certificado anterior (serial `05EF0D740E17B0FA4FEBB03E7E913892144F`) foi confirmada na CRL assinada do emissor YE2, partição 80, com motivo de comprometimento de chave. A chave atual é diferente da anterior; os detalhes da verificação estão no relatório geral.
+
 ### Integração do certificado emitido
 
 Na raiz do projeto, copie os arquivos com o usuário que executará o chat:
